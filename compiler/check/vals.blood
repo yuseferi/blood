@@ -330,6 +330,12 @@ pub fn v_names_root(s: State, n: u32, root: u32) -> bool {
     local == root || (v_alias_root(s, local) is Option.Some(at) && at == root)
 }
 
+/// Whether forming lazy value `n` reads through an index, which traps when it is out of bounds.
+pub fn v_lazy_indexed(s: State, n: u32) -> bool {
+    let roots: Vec<u32> = []
+    v_lazy_walk(s, n, mut roots).len() != 0
+}
+
 /// Whether code checked from mark `since` on may mutate or move a local lazy value `n` reads.
 pub fn v_lazy_hit(s: State, n: u32, since: CMark) -> bool {
     for root in v_lazy_roots(s, n) { if v_code_mutates(s, since, root) { break true } } else { false }

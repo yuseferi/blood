@@ -258,6 +258,22 @@ pub fn v_code_mutates(s: State, since: CMark, root: u32) -> bool {
     v_ops_mutate(s.b.g.types, s.b, since.op, root) || v_gaps_mutate(s, since.block, root)
 }
 
+/// Whether code written from block `from` on may leave without reaching the cursor: it ends, or it
+/// splits (a call that can fail, a branch around a `return`), or a gap in it is still to be filled
+/// with a body or a call. A run of plain gotos and empty gaps always arrives.
+pub fn v_code_branches(s: State, from: u64) -> bool {
+    if s.b.is_dead() { return true }
+    for bi in from..s.b.blocks.len() {
+        if !(s.b.blocks[bi].term is blood.cfg.Term.Goto | blood.cfg.Term.Open) { return true }
+    }
+    for j in 1..s.bodies.len() {
+        if s.bodies[j].parent == s.cur && s.bodies[j].gap is Option.Some(g) && blood.Ordinal.index(g.entry_bb) >= from { return true }
+    }
+    for pc in s.elab.calls { if pc.body == s.cur && blood.Ordinal.index(pc.gap.entry_bb) >= from { return true } }
+    for pd in s.elab.dots { if !pd.done && pd.body == s.cur && blood.Ordinal.index(pd.gap.entry_bb) >= from { return true } }
+    false
+}
+
 /// Whether builder `b`'s ops from `since` may mutate or move `root`: a write to it, a `mut`, move
 /// or as-written use, a local call, a closure taking it, an intrinsic writing it.
 pub fn v_ops_mutate(types: blood.Types, b: CfgBuilder, since: u64, root: u32) -> bool {

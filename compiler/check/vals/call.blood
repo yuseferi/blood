@@ -287,8 +287,9 @@ pub fn v_local_use(mut s: State, local: u32, move path: Vec<VStep>, ty: blood.Ty
 }
 // ---------- bodies (closures, block literals, concurrent arms) ----------
 
-/// Closes operand gaps in order. Form buffer element lends and reads a later operand may
-/// invalidate in their own gaps. Other places stay lazy until they are consumed.
+/// Closes operand gaps in order. Form buffer element lends, reads a later operand may invalidate,
+/// and indexed reads a later operand may leave without reaching, in their own gaps. Other places
+/// stay lazy until they are consumed.
 pub fn v_settle_args(env: Env, mut s: State, args: Vec<CArg>) fails { blood.Unsupported } {
     for i in 0..args.len() {
         let Option.Some((entry, cont)) = args[i].gap else { continue }
@@ -302,7 +303,10 @@ pub fn v_settle_args(env: Env, mut s: State, args: Vec<CArg>) fails { blood.Unsu
         // Form it here so a later call or early exit cannot run ahead of that check.
         let value = args[i].value
         let indexed_lend = i + 1 < args.len() && v_is_lend(env, s, value) && !v_local_root(s, value)
-        if indexed_lend || v_lazy_hit(s, value, since) { let _ = v_value(env, mut s, value)? }
+        // An indexed read by value checks its bounds only when it is formed, so `v[i] + f()?` must
+        // form it before `f` can fail.
+        let skipped = i + 1 < args.len() && v_lazy_indexed(s, value) && v_code_branches(s, blood.Ordinal.index(cont))
+        if indexed_lend || skipped || v_lazy_hit(s, value, since) { let _ = v_value(env, mut s, value)? }
         if !s.b.is_dead() { s.b.end(blood.cfg.Term.Goto { to: cont })? }
         s.b.at = saved
         s.b.span = span

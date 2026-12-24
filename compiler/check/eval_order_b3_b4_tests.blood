@@ -449,3 +449,34 @@ fn entry() -> u64 { let (n, _) = probe(Pair { n: 42u64 }); n }
 """
     assert check_k2_run([], scalar, "eo.entry", 200000)? == 42u64
 }
+
+/// `body` run on `[1, 2]`: its answer, `9` when `half` fails, or `None` when it traps.
+priv fn eo_indexed_exit(body: str, i: u64, ok: bool) -> Option<u64> fails { blood.drive.CloseFault, NotFound, blood.Unsupported, blood.Rejected, blood.eval.Gap } {
+    let src = """
+namespace eo;
+struct Bad {}
+struct P { a: u64, b: u64 }
+fn half(ok: bool) -> u64 fails { Bad } { if ok { 5u64 } else { fail Bad {} } }
+fn f(xs: [u64; 2], i: u64, ok: bool) -> u64 fails { Bad } { ${body} }
+fn entry() -> u64 { let xs: [u64; 2] = [1u64, 2u64]; try { f(xs, ${i}u64, ${ok})? } catch { Bad {} => 9u64 } }
+"""
+    try { Option.Some(check_k2_run([], src, "eo.entry", 200000)?) } catch {
+        blood.eval.Trap { .. } => Option.None,
+        _ => ?,
+    }
+}
+
+test "eval order: an indexed operand checks its bounds before a later operand leaves early" {
+    for body in [
+        "xs[i] + half(ok)?",
+        "if xs[i] < half(ok)? { 7u64 } else { 0u64 }",
+        "let p = P { a: xs[i], b: half(ok)? }; p.a + p.b",
+        "let t = (xs[i], half(ok)?); t.0 + t.1",
+        "xs[i] + (if ok { 5u64 } else { return 9u64 })",
+        "for _ in 0u64..1u64 { let _ = xs[i] + (if ok { 5u64 } else { break }); return 7u64 }; 9u64",
+    ] {
+        assert eo_indexed_exit(body, 1, true)? == Option.Some(7)
+        assert eo_indexed_exit(body, 1, false)? == Option.Some(9)
+        assert eo_indexed_exit(body, 2, false)? is Option.None
+    }
+}
