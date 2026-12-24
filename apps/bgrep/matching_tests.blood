@@ -3418,3 +3418,17 @@ test "run_seq_dir and par_parity_ok follow stop_on_match for quiet summary modes
         assert par_parity_ok(root, ["--no-ignore", "-q", "--json", "needle"])?
     }
 }
+
+test "case folding widens class set operands before the leading-literal hint is taken" {
+    let hay = "a\nA\nb\nB\nxa\nq\n"
+    let all = "a.txt:1:a\na.txt:2:A\na.txt:3:b\na.txt:4:B\n"
+    // Unfolded, each class is only `b`; folded, it is `[aAbB]`, as in ripgrep 16.0.0.
+    for q in ["[ab&&Ab]", "[ab--[^Ab]]", "[[ab]&&[Ab]]"] {
+        assert whole_out(hay, argv_opts(["-i", "^$q"])?)? == all
+        assert whole_out(hay, argv_opts(["(?i)^$q"])?)? == all
+        assert whole_out(hay, argv_opts(["-i", "x$q"])?)? == "a.txt:5:xa\n"
+        assert whole_out(hay, argv_opts(["^$q"])?)? == "a.txt:3:b\n"
+    }
+    assert may_have_class_set_op("[a&&b]") && may_have_class_set_op("x[a--b]") && may_have_class_set_op("[a~~b]")
+    assert !may_have_class_set_op("a&&b") && !may_have_class_set_op("--flag[a-z]") && !may_have_class_set_op("\\[a&&b")
+}

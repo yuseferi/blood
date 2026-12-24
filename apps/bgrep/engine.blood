@@ -339,6 +339,21 @@ priv fn pick_alt_req_plan(sets: Vec<Vec<str>>, hints: Vec<Vec<u8>>) -> Option<Al
     best_plan
 }
 
+/// Whether `q` may hold a class set operation (`&&`, `--`, `~~`): one of them after an unescaped `[`.
+/// A doubled byte after the class closes also answers true, which only costs a leading hint.
+priv fn may_have_class_set_op(q: str) -> bool {
+    let in_class: bool = false
+    let i: u64 = 0
+    while i < q.len {
+        let c: u8 = q.byte(i)
+        if c == '\\' { i += 2; continue }
+        if c == '[' { in_class = true }
+        if in_class && (c == '&' || c == '-' || c == '~') && i + 1 < q.len && q.byte(i + 1) == c { return true }
+        i += 1
+    }
+    false
+}
+
 priv fn compile_regex_engine(q: str, fold: bool, word: bool, opts: Options) -> Engine fails { regex.Refused } {
     let no_unicode: bool = query_no_unicode(opts)
     // `--null-data` searches one NUL record as a single haystack, so `^`/`$` are record anchors:
@@ -385,7 +400,11 @@ priv fn compile_regex_engine(q: str, fold: bool, word: bool, opts: Options) -> E
         if rl.fold { req_fold = true }
     }
     let hints: Vec<Vec<u8>> = Vec.with_capacity(info.lead_literals.len())
-    for h in info.lead_literals { hints.push(std.bytes.of_str(h)) }
+    // `info` reads the unfolded pattern. Folding widens each class operand before a set operation
+    // runs, so `(?i)[ab&&Ab]` matches `a` although the unfolded class is only `b`.
+    if !fold || !may_have_class_set_op(q) {
+        for h in info.lead_literals { hints.push(std.bytes.of_str(h)) }
+    }
     let hint_fold: bool = fold
     let used_req_as_hints: bool = false
     if hints.len() == 0 && req_lits.len() > 0 && !any_has_nl(req_lits) {
