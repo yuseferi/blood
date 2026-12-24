@@ -1124,9 +1124,11 @@ priv fn op_erase_line_range(s: Screen, mode: u64) -> Option<(u64, u64)> {
 }
 
 /// `EL` (`CSI Ps K`) and `DECSEL` (`CSI ? Ps K`): erase across `[0, cols)`, ignoring `DECSLRM`.
-/// Unsupported `Ps` values are ignored without clearing `pending_wrap`.
-priv fn op_erase_line(mut s: Screen, mode: u64, kind: EraseKind) {
+/// Unsupported `Ps` values are ignored without clearing `pending_wrap`. After `SPA`, `EL` erases
+/// as `DECSEL` does.
+priv fn op_erase_line(mut s: Screen, mode: u64, requested: EraseKind) {
     let .Some((start, end)) = op_erase_line_range(s, mode) else { return }
+    let kind: EraseKind = if s.iso_protection { .Selective } else { requested }
     s.cursor.pending_wrap = false
     match kind {
         .All => { screen_erase_row_range(mut s, s.cursor.row, start, end) },
@@ -1140,9 +1142,11 @@ priv fn op_erase_line(mut s: Screen, mode: u64, kind: EraseKind) {
 /// `ED` (`CSI Ps J`) and `DECSED` (`CSI ? Ps J`): erase across `[0, cols)`, ignoring `DECSLRM`.
 /// `DECSED` keeps line sizes and only clears the cursor row's soft wrap for `Ps = 0` (`Ps = 1, 2`
 /// and all other rows keep their soft wrap), matching `libghostty-vt`. `Ps = 3` erases scrollback;
-/// unsupported `Ps` values are ignored without clearing `pending_wrap`.
-priv fn op_erase_display(mut s: Screen, mode: u64, kind: EraseKind) {
+/// unsupported `Ps` values are ignored without clearing `pending_wrap`. After `SPA`, `ED` erases as
+/// `DECSED` does.
+priv fn op_erase_display(mut s: Screen, mode: u64, requested: EraseKind) {
     if mode > 3u64 { return }
+    let kind: EraseKind = if s.iso_protection { .Selective } else { requested }
     s.cursor.pending_wrap = false
     if mode == 3u64 {
         op_erase_scrollback(mut s)
@@ -2485,6 +2489,15 @@ priv fn screen_dispatch_esc(mut s: Screen, mut modes: Modes, csi: CsiParams, mut
             'M' => { screen_reverse_index(mut s, modes) },
             'N' => { s.single_shift = .Some(.G2) },
             'O' => { s.single_shift = .Some(.G3) },
+            'V' => {
+                s.protected = true
+                s.iso_protection = true
+                s.invalidate_style_cache()
+            },
+            'W' => {
+                s.protected = false
+                s.invalidate_style_cache()
+            },
             'c' => { sink.action = .HardReset },
             _ => {},
         }
@@ -2854,6 +2867,7 @@ priv fn screen_soft_reset(mut s: Screen, mut modes: Modes) {
     s.scroll_right = s.cols - 1u64
     s.style = Style.default()
     s.protected = false
+    s.iso_protection = false
     s.semantic = .None
     s.active_link = .None
     s.invalidate_style_cache()
@@ -2989,6 +3003,7 @@ priv fn screen_dispatch_csi(mut s: Screen, mut modes: Modes, csi: CsiParams, mut
             let ps: u64 = csi.primary_val(0u64, 0u64)
             if ps <= 2u64 {
                 s.protected = ps == 1u64
+                if s.protected { s.iso_protection = false }
                 s.invalidate_style_cache()
             }
         } else if inter == '!' && final_b == 'p' {
@@ -3140,7 +3155,11 @@ priv fn screen_dispatch_csi(mut s: Screen, mut modes: Modes, csi: CsiParams, mut
             let end_col: u64 = right + 1u64
             let stop: u64 = if s.cursor.col + n > end_col { end_col } else { s.cursor.col + n }
             if s.cursor.col < stop {
-                screen_erase_row_range(mut s, s.cursor.row, s.cursor.col, stop)
+                if s.iso_protection {
+                    op_erase_unprotected(mut s, s.cursor.row, s.cursor.col, stop, .ClearAtEnd)
+                } else {
+                    screen_erase_row_range(mut s, s.cursor.row, s.cursor.col, stop)
+                }
             }
         },
         'L' => {

@@ -1,4 +1,4 @@
-/// `DECSCA` protection where `pkg/vt` differs from or goes beyond the `libghostty-vt` golden cases:
+/// `DECSCA` and `SPA`/`EPA` protection where `pkg/vt` differs from or goes beyond the `libghostty-vt` golden cases:
 /// margins, unsupported modes, width promotion, reflow, line size, and `format_terminal_vt` replay.
 namespace vt
 
@@ -190,4 +190,55 @@ test "format_terminal_vt replays protected cells, the DECSCA pen, and the saved 
     assert s2_back.cursor().pending_wrap && s2_back.primary.protected
     s2_back.feed_str("\x1b8")
     assert !s2_back.primary.protected
+}
+
+test "SPA and EPA protect cells from plain ED, EL and ECH, while DECSCA does not" {
+    for erase in ["\x1b[2K", "\x1b[1K", "\r\x1b[K", "\r\x1b[0K", "\x1b[2J", "\x1b[1J", "\r\x1b[J", "\r\x1b[4X"] {
+        let iso: Terminal = Terminal.new(1u64, 4u64)
+        iso.feed_str("\x1bVab\x1bWcd")
+        iso.feed_str(erase)
+        assert protected_cols(iso, 0u64) == "PP.." && iso.row_text(0u64) == "ab"
+
+        let dec: Terminal = Terminal.new(1u64, 4u64)
+        dec.feed_str("\x1b[1\"qab\x1b[0\"qcd")
+        dec.feed_str(erase)
+        assert dec.row_text(0u64) == ""
+
+        // One feed and one byte at a time take different parser paths.
+        let split: Terminal = Terminal.new(1u64, 4u64)
+        for b in std.bytes.of_str("\x1bVab\x1bWcd${erase}") { split.feed([b]) }
+        assert split.row_text(0u64) == "ab"
+    }
+    let selective: Terminal = Terminal.new(1u64, 4u64)
+    selective.feed_str("\x1b[1\"qab\x1b[0\"qcd\x1b[?2K")
+    assert selective.row_text(0u64) == "ab"
+}
+
+test "SPA erase protection lasts until DECSCA 1, DECSTR or RIS" {
+    // EPA and DECSCA 0 stop protecting new cells but leave the erase rule alone.
+    for seq in ["\x1bW", "\x1b[0\"q", "\x1b[2\"q"] {
+        let t: Terminal = Terminal.new(1u64, 4u64)
+        t.feed_str("\x1bVab${seq}cd\x1b[2K")
+        assert t.row_text(0u64) == "ab"
+    }
+    for seq in ["\x1b[1\"q", "\x1b[!p"] {
+        let t: Terminal = Terminal.new(1u64, 4u64)
+        t.feed_str("\x1bVab${seq}\x1b[2K")
+        assert t.row_text(0u64) == ""
+    }
+    let reset: Terminal = Terminal.new(1u64, 4u64)
+    reset.feed_str("\x1bVab\x1bc\x1b[1\"qcd\x1b[2K")
+    assert reset.row_text(0u64) == ""
+}
+
+test "format_terminal_vt replays the SPA pen and its erase rule" {
+    for (pen, on) in [("", true), ("\x1bW", false)] {
+        let t: Terminal = Terminal.new(1u64, 8u64)
+        t.feed_str("\x1bVab${pen}")
+        let back: Terminal = Terminal.new(1u64, 8u64)
+        back.feed_str(format_terminal_vt(t, 0u64))
+        assert back.primary.protected == on && back.primary.iso_protection
+        back.feed_str("\x1bWcd\x1b[2K")
+        assert back.row_text(0u64) == "ab"
+    }
 }
