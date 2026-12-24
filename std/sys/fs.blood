@@ -1472,7 +1472,11 @@ pub fn std.sys.Fs.with_lock<R>(path: str, mode: std.os.FlockMode, f: || -> R fro
             };
             fail std.sys.io(kind, path)
         };
-        std.sys.Fs.lock(fd, mode)?;
+        try {
+            std.sys.Fs.lock(fd, mode)?
+        } catch {
+            e => fail e.with_path(path),
+        };
         std.Option.None
     } catch {
         e => std.Option.Some { value: e },

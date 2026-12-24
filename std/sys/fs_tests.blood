@@ -3167,6 +3167,21 @@ test "Fs.with_lock holds the lock through the body and releases it after" {
     }
 }
 
+test "Fs.with_lock names the lock file when another holder blocks it" {
+    provide { std.os.Libc, std.sys.SystemFs } {
+        let dir: str = std.os.temp_dir("/tmp", "blood_fs_lock_path")?
+        defer { let _ = (try std.os.remove_all(dir)).ok() }
+        let lock: str = std.path.join(dir, "owner.lock")
+        let inner: Option<std.sys.IoError> = std.sys.Fs.with_lock(lock, std.os.FlockMode.Exclusive, || -> Option<std.sys.IoError> {
+            let got: Result<bool, std.sys.IoError> = try std.sys.Fs.with_lock(lock, std.os.FlockMode.ExclusiveNonBlocking, || -> bool { true })
+            got.err()
+        })?
+        let .Some(blocked) = inner else { assert false; return }
+        assert blocked.kind is std.sys.IoKind.WouldBlock
+        assert blocked.path == lock
+    }
+}
+
 test "Fs.with_lock holds and releases on SimFs too" {
     provide { std.sim.SimDisk, std.sys.SimFs } {
         std.sys.Fs.make_dir_all("/l")?
